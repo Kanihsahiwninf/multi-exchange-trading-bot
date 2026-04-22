@@ -1,0 +1,44 @@
+# Environments
+.env
+.venv/
+env/
+venv/
+ENV/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Jupyter Notebook
+.ipynb_checkpoints/
+*.ipynb
+
+# Data files
+data/processed/
+*.csv
+*.json
+
+# Trained models & checkpoints
+*.pth
+*.pt
+*.h5
+*.onnx
+
+# Logs & output
+*.log
+*.txt
+!requirements.txt
+
+# Generated plots
+*.png
+*.jpg
+
+# Internal dev scripts
+_fix_quotes.py
+_smoke_test.py
+
+# OS Generated
+.DS_Store
+Thumbs.db
+desktop.ini

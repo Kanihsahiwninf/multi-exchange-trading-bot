@@ -105,7 +105,7 @@ def run_exchange_live(args):
 
 def main():
     parser = argparse.ArgumentParser(description="ML Trading Bot — Data Ingestion Pipeline")
-    parser.add_argument("--source", type=str, required=True, choices=["csv", "coinbase", "kraken"],
+    parser.add_argument("--source", type=str, required=True, choices=["csv", "coinbase", "kraken", "yfinance"],
                         help="Data source: csv, coinbase, or kraken")
     parser.add_argument("--file", type=str, default=None,
                         help="Path to CSV file (required if source=csv)")

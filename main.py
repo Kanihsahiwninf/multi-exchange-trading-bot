@@ -341,22 +341,46 @@ def main():
                         help='Transaction cost rate (default 0.0025 = 0.25%%)')
     parser.add_argument('--exploration', action='store_true',
                         help='Enable exploration mode (activity bonus + higher entropy)')
+    parser.add_argument('--portfolio', type=str, default=None, help='Path to portfolio.json for Multi-Asset')
+    parser.add_argument('--assets', type=str, default=None, help='Comma-separated assets for Multi-Asset')
     args = parser.parse_args()
+
+    # Delegate to run_everything.py if multi-asset arguments are provided
+    if args.portfolio or args.assets:
+        print("\n  [INFO] Multi-asset mode requested. Delegating to run_everything.py...")
+        cmd = [sys.executable, "run_everything.py"]
+        if args.portfolio:
+            cmd.extend(["--portfolio", args.portfolio])
+        if args.assets:
+            cmd.extend(["--assets", args.assets])
+        cmd.extend(["--epochs", str(args.epochs), "--mode", args.mode, "--train-ratio", str(args.train_ratio)])
+        os.execv(sys.executable, cmd)
+        return
 
     print("\n" + "=" * 60)
     print("  SIGNAL-DRIVEN PPO TRADING SYSTEM v4")
     print("=" * 60)
 
-    # Resolve data path
+    # Resolve data path (auto-fetch if missing)
     if args.data:
         resolved = _resolve_data_path(args.data)
         if os.path.exists(resolved):
             print(f"  Loading: {resolved}")
         else:
-            print(f"  ERROR: Cannot find '{args.data}' (tried data/processed/ too).")
-            sys.exit(1)
+            print(f"  '{args.data}' not found locally. Auto-fetching via yfinance...")
+            try:
+                from fetch_data import fetch_and_save
+                resolved = fetch_and_save(
+                    symbol="BTC-USD", interval="1h",
+                    start="2025-01-01", output=args.data,
+                )
+            except Exception as e:
+                print(f"  ERROR: Auto-fetch failed: {e}")
+                print(f"  Run manually: python fetch_data.py --symbol BTC-USD")
+                sys.exit(1)
     else:
         print("  ERROR: --data required. Provide OHLCV CSV file.")
+        print("  Quick start: python fetch_data.py")
         sys.exit(1)
 
     # Load data

@@ -107,7 +107,8 @@ class MultiAssetActorCritic(nn.Module):
 
         # Actor: mean and log_std for each asset weight
         self.actor_mean = nn.Linear(head_hidden // 2, n_assets)
-        self.actor_log_std = nn.Parameter(torch.zeros(n_assets))
+        # Initialize std = exp(-2) ≈ 0.135 (conservative; prevents wild weight swings)
+        self.actor_log_std = nn.Parameter(torch.full((n_assets,), -2.0))
 
         # Critic
         self.critic = nn.Linear(head_hidden // 2, 1)
@@ -148,7 +149,8 @@ class MultiAssetActorCritic(nn.Module):
         trunk_out = self.trunk(all_encoded)
 
         action_mean = torch.tanh(self.actor_mean(trunk_out))
-        action_std = torch.exp(torch.clamp(self.actor_log_std, -5, 0))
+        # Clamp std to [exp(-5), exp(-0.5)] = [0.007, 0.607]
+        action_std = torch.exp(torch.clamp(self.actor_log_std, -5, -0.5))
 
         value = self.critic(trunk_out)
         return action_mean, action_std, value
@@ -218,7 +220,7 @@ class MultiAssetPPOAgent:
         gae_lambda: float = 0.95,
         eps_clip: float = 0.2,
         K_epochs: int = 10,
-        entropy_coef: float = 0.01,
+        entropy_coef: float = 0.001,
         vf_coef: float = 0.5,
         max_grad_norm: float = 0.5,
         minibatch_size: int = 256,

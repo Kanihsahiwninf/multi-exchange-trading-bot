@@ -46,7 +46,7 @@ class MultiAssetTradingEnv(gym.Env):
         cost_rates: Optional[Dict[str, float]] = None,
         initial_balance: float = 100000.0,
         # Reward parameters
-        reward_clip: float = 5.0,
+        reward_clip: float = 2.0,
         reward_vol_window: int = 50,
         # Risk parameters
         max_drawdown: float = 0.20,
@@ -78,12 +78,17 @@ class MultiAssetTradingEnv(gym.Env):
                 cost_rates.get(name, 0.0025) for name in self.asset_names
             ])
 
-        # Determine feature columns (same for all assets)
-        exclude = ['timestamp', 'date', 'open', 'high', 'low', 'close', 'volume', 'log_ret']
+        # Determine feature columns
+        big_5 = ['rsi_z', 'vol_24h_z', 'macd_hist_z', 'log_ret_z', 'vol_zscore_z']
         sample_df = data_dict[self.asset_names[0]]
-        self.feature_cols = [c for c in sample_df.columns if c not in exclude]
-        self.n_features = min(len(self.feature_cols), n_features_per_asset)
-        self.feature_cols = self.feature_cols[:self.n_features]
+        self.feature_cols = [c for c in big_5 if c in sample_df.columns]
+        
+        # Fallback if big_5 are missing
+        if not self.feature_cols:
+            exclude = ['timestamp', 'date', 'open', 'high', 'low', 'close', 'volume', 'log_ret']
+            self.feature_cols = [c for c in sample_df.columns if c not in exclude][:5]
+            
+        self.n_features = len(self.feature_cols)
 
         # Portfolio state features: weights(N) + drawdown(1) + vol(1) + time(1)
         self.n_portfolio_features = self.n_assets + 3
@@ -217,6 +222,11 @@ class MultiAssetTradingEnv(gym.Env):
 
         # Record previous weights for cost computation
         self.prev_weights = self.current_weights.copy()
+        
+        # SQUELCH: Ignore tiny changes to prevent overtrading noise
+        weight_changes = np.abs(target_weights - self.prev_weights)
+        target_weights[weight_changes < 0.30] = self.prev_weights[weight_changes < 0.30]
+        
         self.current_weights = target_weights
 
         # Track trades
@@ -257,8 +267,11 @@ class MultiAssetTradingEnv(gym.Env):
 
         # ── REWARD COMPUTATION ───────────────────────────
         reward = self._compute_reward(
-            port_return, target_weights, weight_changes, current_dd
+            port_return, target_weights, weight_changes, current_dd, total_cost
         )
+
+        if self.current_step == 100:
+            print(f"  [Diag] Step 100 | Cost: {total_cost:.5f} | Raw Return: {port_return:.5f}")
 
         # ── Emergency deleveraging ───────────────────────
         if current_dd > self.max_drawdown:
@@ -287,22 +300,28 @@ class MultiAssetTradingEnv(gym.Env):
         weights: np.ndarray,
         weight_changes: np.ndarray,
         current_dd: float,
+        total_cost: float,
     ) -> float:
         """Multi-objective reward shaping for portfolio management.
 
         Components:
-        1. Sharpe contribution (risk-adjusted return)
-        2. Diversification bonus (low concentration)
-        3. Correlation penalty (same-direction on correlated assets)
-        4. Turnover penalty (trading costs)
+        1. Base Return (Net of fees) + Hold Bonus
+        2. Sharpe contribution (risk-adjusted return)
+        3. Diversification bonus (low concentration)
+        4. Correlation penalty (same-direction on correlated assets)
         5. Drawdown penalty (capital protection)
         """
-        # 1. Sharpe contribution
+        # 1. Base Return (Net of fees) + Hold Bonus
+        turnover = np.sum(weight_changes)
+        hold_bonus = 0.005 if turnover == 0 else 0.0
+        base_reward = port_return - (2 * total_cost) + hold_bonus
+
+        # 2. Sharpe contribution
         rolling_vol = np.std(list(self.portfolio_returns_history)) if len(self.portfolio_returns_history) >= 3 else 0.01
         rolling_vol = max(rolling_vol, 0.0001)
-        sharpe_reward = port_return / rolling_vol
+        sharpe_reward = base_reward / rolling_vol
 
-        # 2. Diversification bonus
+        # 3. Diversification bonus
         abs_weights = np.abs(weights)
         weight_sum = np.sum(abs_weights)
         if weight_sum > 0.01:
@@ -311,15 +330,11 @@ class MultiAssetTradingEnv(gym.Env):
         else:
             divers_bonus = 0.0
 
-        # 3. Correlation penalty
+        # 4. Correlation penalty
         corr_penalty = 0.0
         for i, j, corr in self.high_corr_pairs:
             if weights[i] * weights[j] > 0 and abs(corr) > 0.5:
                 corr_penalty -= self.correlation_penalty * abs(corr)
-
-        # 4. Turnover penalty
-        turnover = np.sum(weight_changes)
-        turn_penalty = -turnover * self.turnover_penalty
 
         # 5. Drawdown penalty
         dd_penalty = 0.0
@@ -327,7 +342,7 @@ class MultiAssetTradingEnv(gym.Env):
             dd_penalty = -0.01 * (current_dd - 0.10)
 
         # Combine
-        reward = sharpe_reward + divers_bonus + corr_penalty + turn_penalty + dd_penalty
+        reward = sharpe_reward + divers_bonus + corr_penalty + dd_penalty
         reward = float(np.clip(reward, -self.reward_clip, self.reward_clip))
         return reward
 
@@ -363,7 +378,7 @@ class MultiAssetTradingEnv(gym.Env):
             'max_drawdown': max_dd,
             'sharpe': (mean_ret / std_ret) * ann,
             'trade_count': self.trade_count,
-            'trades_per_day': self.trade_count / max(len(rets) / 24, 1),
+            'trades_per_bar': self.trade_count / max(len(rets), 1),
             'avg_exposure': avg_exposure,
             'avg_herfindahl': avg_hhi,
             'avg_weights': {name: w for name, w in zip(self.asset_names, avg_weights)},

@@ -579,6 +579,18 @@ def main():
     if not os.path.exists(data_path):
         data_path = "test_sample.csv"
 
+    if not os.path.exists(data_path):
+        print(f"\n  '{data_path}' not found. Auto-fetching via yfinance...")
+        try:
+            from fetch_data import fetch_and_save
+            data_path = fetch_and_save(
+                symbol="BTC-USD", interval="1h",
+                start="2025-01-01", output="test_sample.csv",
+            )
+        except Exception as e:
+            print(f"  ERROR: Auto-fetch failed: {e}")
+            sys.exit(1)
+
     print(f"\n  Loading: {data_path}")
     df = pd.read_csv(data_path)
     print(f"  Rows: {len(df)}")
